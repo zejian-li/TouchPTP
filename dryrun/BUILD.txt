@@ -1,0 +1,45 @@
+TouchPTP Portable   |   Optional foreground dry run
+
+Use after the read-only metadata check accepts one touchscreen. This is
+an x64 desktop application targeting Windows 10 (2004 or later) and Windows 11.
+No administrator privileges, driver or test boot are needed.
+Keep the shared driver headers, preflight/Assessment.h, hid/TouchParser.h
+and Mapper.h in place.
+
+Build from this directory in a Visual Studio x64 developer prompt with
+the Windows SDK.
+
+  cl /nologo /std:c++17 /EHsc /O2 /W4 TouchDryRun.cpp /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib setupapi.lib hid.lib
+
+Alternatively, cross-compile with Zig and the MinGW headers.
+
+  zig c++ -target x86_64-windows-gnu -std=c++17 -fno-exceptions -fno-rtti -nostdlib++ -O2 -Wall -Wextra -Wpedantic -Werror -s -Wl,--subsystem,windows TouchDryRun.cpp -o TouchDryRun.exe -lhid -lsetupapi -luser32 -lgdi32
+
+Run TouchDryRun.exe on the built-in display in normal direct touch mode.
+Disconnect other touchscreens first. Select Start test and lift your hand.
+Follow the 15-second prompts using one finger, two fingers, then five.
+Lift completely between gestures and once more before the test ends.
+Leave the window in front. Esc, minimizing or losing focus stops the test.
+Use Copy report if you want to share the aggregate results.
+
+The tool requires a single present touchscreen interface with a 0D/04
+usage in its hardware or compatible IDs. It verifies the HID collection
+with a zero-access metadata handle. Only foreground reports matching
+the exact device path are decoded. Windows pointer data with an unknown
+source is counted separately and excluded. Positions and contact IDs
+exist transiently during processing and are absent from the summary.
+The report includes VID/PID when available, the layout tag, timing and
+counts. The tool creates no files, sends no reports and installs nothing.
+
+Raw HID and Windows touch counts can differ due to coalescing. A peak
+of five contacts, complete lifts, zero remaining contacts and no decode
+errors support further testing. Partial packets are normal on hybrid
+layouts if every frame completes. This test cannot establish hardware
+support, validate the kernel path or confirm gesture behavior in Windows.
+
+Independent C++17 host checks from this directory use simulated interfaces.
+
+  g++ -std=c++17 -Wall -Wextra -Werror LookupTests.cpp -o lookup-tests
+  g++ -std=c++17 -Wall -Wextra -Werror StreamTests.cpp -o stream-tests
+  ./lookup-tests
+  ./stream-tests
