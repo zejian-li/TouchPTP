@@ -1,0 +1,9 @@
+* text=auto
+*.ico binary
+*.cmd text eol=crlf
+*.py text eol=lf
+driver/Bindings.h text eol=lf
+driver/TouchPTPPortable.inf text eol=crlf
+
+*.ps1 text eol=crlf
+*.ps1.in text eol=crlf

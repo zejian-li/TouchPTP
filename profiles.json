@@ -1,0 +1,24 @@
+{
+  "profiles": [
+    {
+      "hardwareId": "HID\\VEN_ELAN&DEV_9008&Col01",
+      "vid": "04F3",
+      "pid": "0000",
+      "width10": 2880,
+      "height10": 1800,
+      "transform": 0,
+      "layoutTag": "0000000000000000",
+      "reviewed": true
+    },
+    {
+      "hardwareId": "HID\\VEN_WCOM&DEV_511A&Col01",
+      "vid": "056A",
+      "pid": "511A",
+      "width10": 2744,
+      "height10": 1829,
+      "transform": 0,
+      "layoutTag": "E48EB45D78B2848D",
+      "reviewed": true
+    }
+  ]
+}
