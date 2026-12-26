@@ -1,0 +1,42 @@
+TouchPTP Portable 0.6.0  |  Foreground diagnostics  |  Windows 10 and 11 x64
+
+These are read-only developer diagnostics. The X1 kernel package separately
+checks the layout during setup. These programs are useful for repeat tests
+of an X1 or to assess an unknown panel before adding a device profile.
+
+1. Open the output folder. Keep the tablet display on and use normal direct touch.
+   Disconnect any extra touchscreens. The keyboard and pen can stay connected.
+2. Open TouchDryRun.exe on the tablet display. Keep the window in front.
+   Choose Start test and lift your hand.
+3. Follow the prompts in the test area.
+   - Slide one finger, then lift completely.
+   - Slide two fingers together, then lift both.
+   - Place five fingers together. Keep them down until "Lift all fingers now".
+     Lift them all while the test is still running.
+4. Choose Copy report. Paste the entire summary, including the comparison
+   lines, even if the test was inconclusive.
+
+The test lasts 15 seconds. The five-finger hold measures whether the same
+five IDs persist for at least 1.2 seconds before a full release. No mode
+change or emergency exit is actually performed. A finger ID can move from
+one slot to another as long as it remains unique.
+
+The Wacom comparison runs only on the matching Col01 touchscreen with
+VID 056A, PID 511A and the measured HID layout. It decodes each packet
+twice. The first parser enforces the declared ID limit of 1. The second
+tests all 16 bits of the ID. The main HID and in-memory PTP counts refer
+to the second parser during this comparison. The strict counts describe
+the same input from the new session, so they can differ from a prior run.
+
+For a new device or a missing comparison, run Run-Preflight.cmd
+in a writable folder. It saves TouchPTP-report.txt with a suffix if needed.
+The preflight checks the compiled binding and exercises synthetic
+contacts in memory. An error in that synthetic check
+can still be followed by the live test if the parser accepted the layout.
+
+These unsigned programs need no installation, administrator permission,
+test signing or boot changes. They read metadata and the live test processes
+foreground touch temporarily. They do not suppress touch, create a virtual
+device, inject input or upload data. The live summary has aggregate counts,
+timing and device metadata. It contains no touch positions or ID sequences.
+An interrupted test can be restarted with Start test. Esc stops the test.
