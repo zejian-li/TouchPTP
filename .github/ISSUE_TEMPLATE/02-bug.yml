@@ -1,0 +1,57 @@
+name: Bug report
+description: Report a setup, input, controller or recovery issue on a recognized touchscreen.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If touch stopped working, use independent input and the original package's recovery guide first. There is no need to reproduce a crash or a loss of input.
+
+        Redact serial numbers, instance paths, account names and personal paths. Never post credentials, certificates, private keys, recovery keys, dumps or raw input recordings.
+  - type: input
+    id: system
+    attributes:
+      label: Device and Windows build
+      description: Include the model, generation and Windows architecture.
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: TouchPTP version
+      description: Include the last working version and whether this was an upgrade, if known.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did the problem appear?
+      options:
+        - Detection or diagnostics
+        - Signing, probing or installation
+        - Direct touch or pen
+        - Pointer movement, gestures or rotation
+        - Controller, tray or sign-in
+        - Sleep, resume, lock or display change
+        - Removal or recovery
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened?
+      description: Describe the actions leading up to the problem, what you expected and what you observed. For motion issues, include screen rotation, projection mode and stroke direction.
+    validations:
+      required: true
+  - type: textarea
+    id: recovery
+    attributes:
+      label: Current input and recovery
+      description: Does direct touch still work? If you tried the five-finger exit or removal, what happened?
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Relevant output
+      description: |
+        For setup issues, include the failed action and its first error. If available, include relevant redacted lines from `.\Setup.cmd Status` in elevated Windows PowerShell. For detection issues, a preflight report may be enough.

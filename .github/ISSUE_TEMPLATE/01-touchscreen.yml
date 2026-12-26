@@ -1,0 +1,51 @@
+name: Touchscreen compatibility
+description: Request support for a new panel or report a different layout on a known model.
+title: "[Hardware] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use the read-only diagnostics in the extracted Windows package. Unknown devices should stay in direct touch. No driver installation or boot changes are needed.
+
+        Keep hardware IDs and layout fields. Remove device instance paths, serial numbers, account and computer names, and personal paths. Never share keys, certificates, dumps or raw input recordings.
+  - type: input
+    id: model
+    attributes:
+      label: Tablet or laptop model
+      description: Include the generation and panel option if known.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Windows build and TouchPTP version
+      placeholder: "Windows 10 x64 build 19045, TouchPTP 0.6.0"
+    validations:
+      required: true
+  - type: textarea
+    id: detection
+    attributes:
+      label: Detection result and direct touch
+      description: |
+        Run `.\Setup.cmd Detect` from the package root. Include the result or the first error. Does ordinary touch work? Mention any attached touch displays.
+    validations:
+      required: true
+  - type: textarea
+    id: preflight
+    attributes:
+      label: Preflight report
+      description: |
+        Run `.\Setup.cmd Preflight` and paste the text from the newest report in Diagnostics. A rejection is useful too. Include the error if no report appeared.
+    validations:
+      required: true
+  - type: textarea
+    id: dryrun
+    attributes:
+      label: Foreground dry run
+      description: |
+        If preflight accepted one input layout, use `.\Setup.cmd DryRun` on the tablet display. Follow the prompts through the five-finger release and select **Copy report**. Paste the complete summary, even if inconclusive.
+  - type: textarea
+    id: panel
+    attributes:
+      label: Panel details
+      description: Include the active width and height in millimetres if known, native orientation, and any relevant pen or palm behavior.
