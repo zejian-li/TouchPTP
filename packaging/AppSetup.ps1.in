@@ -1,0 +1,156 @@
+#Requires -Version 5.1
+#Requires -RunAsAdministrator
+# Install or remove the verified controller. No driver, certificate or task changes.
+[CmdletBinding()]
+param([Parameter(Mandatory)][ValidateSet('Install','Remove')][string]$Action)
+Set-StrictMode -Version 3.0
+$ErrorActionPreference='Stop'
+if($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSEdition -ne 'Desktop' -or
+   ![Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64'){
+    throw 'Use an elevated x64 Windows PowerShell 5.1 console.'
+}
+$expected='@APP@'
+$root=[Environment]::GetFolderPath('ProgramFiles')
+$base=Join-Path $root 'TouchPTPPortable'
+$dest=Join-Path $base 'TouchPTPPortable.exe'
+
+function Assert-Plain([string]$Path,[bool]$Directory) {
+    $item=Get-Item -LiteralPath $Path -Force
+    if($item.PSIsContainer -ne $Directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+        throw "Unexpected file type or link at $Path"
+    }
+}
+
+function Assert-Protected([string]$Path) {
+    # Restrict owner and write access to Administrators, SYSTEM and TrustedInstaller.
+    $trusted=@('S-1-5-32-544','S-1-5-18',
+        'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $sid=[Security.Principal.SecurityIdentifier]
+    $acl=Get-Acl -LiteralPath $Path
+    if($trusted -notcontains $acl.GetOwner($sid).Value){throw "Unexpected owner at $Path"}
+    foreach($rule in $acl.GetAccessRules($true,$true,$sid)){
+        if($rule.AccessControlType -eq 'Allow' -and !($rule.PropagationFlags -band 2) -and
+           ($rule.FileSystemRights -band 0x500D0156) -and $trusted -notcontains $rule.IdentityReference.Value){
+            throw "Unexpected write permissions at $Path"
+        }
+    }
+}
+
+function Assert-ControllerClosed {
+    if(Get-Process -Name 'TouchPTPPortable' -ErrorAction SilentlyContinue){
+        throw 'Exit TouchPTPPortable, including any tray instance. Only removal also requires turning off Start at sign-in.'
+    }
+}
+
+function Assert-Executable([string]$Path,[string[]]$AllowedHashes) {
+    Assert-Plain $Path $false
+    Assert-Protected $Path
+    $digest=(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    if($AllowedHashes -notcontains $digest){
+        throw "Different executable at $Path. No overwrite or removal. Use the original release's App.cmd Remove after turning off Start at sign-in and exiting the app."
+    }
+    return $digest
+}
+
+function Assert-NoStartup {
+    $module=Join-Path $PSHOME 'Modules\ScheduledTasks\ScheduledTasks.psd1'
+    Import-Module $module -ErrorAction Stop
+    foreach($job in (ScheduledTasks\Get-ScheduledTask -ErrorAction Stop)){
+        $pointsHere=($job.TaskPath -eq '\' -and $job.TaskName -like 'TouchPTPPortable-S-1-*')
+        foreach($item in $job.Actions){
+            if($null -eq $item -or !$item.PSObject.Properties['Execute']){continue}
+            $exe=[Environment]::ExpandEnvironmentVariables(([string]$item.Execute).Trim().Trim('"'))
+            if($exe.Replace('/','\') -eq $dest.Replace('/','\')){$pointsHere=$true}
+        }
+        if($pointsHere){
+            throw "Turn off Start at sign-in in the controller, then exit it. Check task $($job.TaskPath)$($job.TaskName) before removing the app."
+        }
+    }
+}
+
+# Apply permissions at creation. Do not repair or take ownership of an
+# existing file or folder. An elevated sign-in task needs an admin-owned EXE.
+function New-ControllerDirectory([string]$Path) {
+    $policy=[Security.AccessControl.DirectorySecurity]::new()
+    $policy.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)')
+    [void][IO.Directory]::CreateDirectory($Path,$policy)
+}
+
+function New-ControllerStream([string]$Path) {
+    $policy=[Security.AccessControl.FileSecurity]::new()
+    $policy.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;BU)')
+    return [IO.FileStream]::new($Path,[IO.FileMode]::CreateNew,
+        [Security.AccessControl.FileSystemRights]::Write,[IO.FileShare]::None,4096,
+        [IO.FileOptions]::None,$policy)
+}
+
+function Install-Controller([string]$Source) {
+    Assert-ControllerClosed
+    $target=$expected
+    Assert-Plain $Source $false
+    # Hold the same read handle from verification through the copy.
+    $stream=[IO.File]::OpenRead($Source)
+    try {
+        if((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $target){
+            throw 'Unexpected TouchPTPPortable.exe. Use the complete, unchanged 0.6.0 archive.'
+        }
+        if(!(Test-Path -LiteralPath $base)){
+            New-ControllerDirectory $base
+        }
+        Assert-Plain $base $true
+        Assert-Protected $base
+        foreach($entry in (Get-ChildItem -LiteralPath $base -Force)){
+            if($entry.FullName -ne $dest){throw "Unexpected item in $base. Nothing replaced."}
+        }
+        # No cross-version replacement. A different Portable release
+        # must be removed with its own hash-pinned installer first.
+        if(Test-Path -LiteralPath $dest){
+            $null=Assert-Executable $dest @($expected)
+        }else{
+            $temp=Join-Path $base ([guid]::NewGuid().ToString('N')+'.tmp')
+            $stream.Position=0
+            $output=New-ControllerStream $temp
+            try {
+                try {$stream.CopyTo($output)} finally {$output.Dispose()}
+                $null=Assert-Executable $temp $target
+                Assert-ControllerClosed
+                [IO.File]::Move($temp,$dest)
+            } finally {if(Test-Path -LiteralPath $temp){[IO.File]::Delete($temp)}}
+        }
+        $null=Assert-Executable $dest $target
+    } finally {$stream.Dispose()}
+    $version='0.6.0'
+    Write-Host "Controller ready. Open $dest (version $version)"
+}
+
+function Remove-Controller {
+    Assert-ControllerClosed
+    if(!(Test-Path -LiteralPath $base)){Write-Host 'No controller installed in the app folder.';return}
+    Assert-Plain $base $true
+    Assert-Protected $base
+    Assert-NoStartup
+    if(Test-Path -LiteralPath $dest){
+        Assert-ControllerClosed
+        $null=Assert-Executable $dest @($expected)
+        [IO.File]::Delete($dest)
+    }
+    if(!@(Get-ChildItem -LiteralPath $base -Force).Count){[IO.Directory]::Delete($base,$false)}
+    Write-Host 'Removed the controller. The driver, lab files and preferences are unchanged.'
+}
+
+Assert-Plain $root $true
+$gate=[Threading.Mutex]::new($false,'Global\TouchPTPPortableAppSetup')
+$held=$false
+try {
+    try {$held=$gate.WaitOne(0)} catch [Threading.AbandonedMutexException] {$held=$true}
+    if(!$held){throw 'Another controller installation is in progress.'}
+    if($Action -eq 'Remove'){
+        Remove-Controller
+    }else{
+        Assert-Plain $PSScriptRoot $true
+        Install-Controller (Join-Path $PSScriptRoot 'TouchPTPPortable.exe')
+    }
+} finally {
+    if($held){$gate.ReleaseMutex()}
+    $gate.Dispose()
+}

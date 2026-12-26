@@ -1,0 +1,144 @@
+TouchPTP Portable 0.6.0 alpha  |  Unified x64 test package
+Windows 10 build 19041 or newer and Windows 11  |  One internal touchscreen
+
+Start with Setup.cmd. Double-click for the menu or use individual commands
+in Windows PowerShell from this folder. The menu requests elevation for
+system operations. It never switches profiles by model name or accepts a
+manual target. The two built-in panels are ELAN9008 Col01 in the ROG Flow
+Z13 and WCOM511A Col01 in the ThinkPad X1 Tablet Gen 3. Other screens can
+use the read-only diagnostics. Never stage individual INF files by hand.
+
+Before starting
+---------------
+* This is experimental kernel software. Save work and keep a separate
+  keyboard and mouse connected. A driver failure can disable touch or crash
+  Windows. Have a recovery plan, including your disk recovery key offline.
+* Check the downloaded ZIP against its published SHA-256. If Windows marks
+  the download, verify it before using Properties > Unblock on the ZIP.
+  Extract all files into a new local, writable folder. Keep your original
+  working installer and its recovery instructions.
+* Use an existing Windows test-signing environment with ordinary signature
+  enforcement enabled. Setup does not change boot settings. Do not disable
+  integrity checks. Signing and timestamps require internet access.
+* Keep the tablet display on in direct-touch mode. Disconnect additional
+  touch displays. The integrated pen and physical touchpad can stay.
+* If updating, turn off the old Start at sign-in setting and exit the old
+  controller, restoring touch. Do not remove the old driver yet.
+
+1   Identify the screen
+-----------------------
+    .\Setup.cmd Detect
+    .\Setup.cmd Status
+
+Detect checks the exact hardware ID, HID identity and report layout.
+Expect the right tablet label and "HID profile verified". Status reports
+active code integrity and any installed extension. An older extension
+is expected during an upgrade. If detection fails, stop and use the two
+diagnostics below. Do not change the INF or try the other target.
+
+2   Sign the replacement while the original is still installed
+-------------------------------------------------------------
+    .\Setup.cmd Sign
+
+Review the kit download terms if prompted. Type SIGN100 when ready.
+Setup verifies a local tool cache or offers the Microsoft kit download.
+It creates a 100-year local test certificate, temporarily trusts it on
+this PC, timestamps the SYS and CAT with DigiCert and verifies both.
+The private key and temporary trust are removed after signing. The
+certificate is for local testing. Do not distribute signed lab files.
+
+Wait for SIGN READY. If you stop before Probe, use .\Setup.cmd Discard
+under the same account. Do not use Remove for an unprobed replacement.
+
+3   Only when upgrading
+-----------------------
+Follow the OLD removal command printed after SIGN READY. Use an elevated
+Windows PowerShell window. These are the expected commands for the two
+previous test releases. Use only the one matching the installed version.
+
+ROG Flow Z13 with 3.4
+    & "$env:ProgramFiles\TouchPTP34Lab\TouchPTP.cmd" Remove
+
+ThinkPad X1 Tablet Gen 3 with 0.5.2
+    & "$env:ProgramFiles\TouchPTPPortable05Lab\TouchPTP.cmd" Remove
+    Then run .\App.cmd Remove from the OLD extracted 0.5.2 folder
+    if that controller was installed. Do not use the 0.6.0 app remover.
+
+Complete any requested restart and repeat the OLD Remove if prompted.
+Verify normal finger touch before continuing. Keep the 0.6.0 folder.
+
+4   Load, attach, check touch, and install the app
+-------------------------------------------------
+    .\Setup.cmd Finish
+
+Finish runs Probe, Install and AppInstall in order, stopping on an error.
+If you prefer separate steps, use the three commands below INSTEAD of Finish.
+
+    .\Setup.cmd Probe
+    .\Setup.cmd Install
+    .\Setup.cmd AppInstall
+
+Probe checks the profile again. Type TEST100 to trust the public test
+certificate in machine-wide Root and TrustedPublisher until removal.
+Probe tests loading the driver without attaching the filter to the panel.
+Wait for PROBE PASSED. Check ordinary touch before agreeing to STAGE.
+
+Install stages only the selected extension. Type STAGE, photograph the
+recovery information, then type ATTACH. Tap the target with one finger
+on the tablet and lift within 30 seconds. Expect ATTACH PASSED. If the
+check fails, setup attempts to roll back. Always check direct touch.
+If Windows requests a restart, complete it and check Status. After a
+successful Probe, resume with Install. After ATTACH PASSED, a failed app
+step needs AppInstall alone. Do not repeat Finish over a partial install.
+
+5   Try the pad
+---------------
+    .\Setup.cmd Open
+    .\Setup.cmd Geometry
+
+Open the controller as your normal desktop user. The expected virtual
+square is 288.0 mm on Z13 or 274.4 mm on X1. Geometry checks its descriptor.
+If it reports INCONCLUSIVE, save the output. Check normal finger and pen
+input first. Enable the pad and confirm the trial. Hold five fingers down
+for 1.2 seconds and lift to request direct touch. Test the escape before
+disconnecting independent controls or enabling Start at sign-in.
+Check clicks, scroll, pinch, three and four fingers, portrait and landscape
+motion, lock, resume and the display-change preference. Rotation can be
+set to Auto or manually from the tray.
+
+Diagnostics without installation
+--------------------------------
+    .\Setup.cmd Preflight
+    .\Setup.cmd DryRun
+
+Preflight saves a uniquely named report in Diagnostics. DryRun processes
+touch in the foreground for 15 seconds. Follow the prompts and use Copy
+report. Reports contain device metadata and aggregate counts. Review them
+before sharing. No diagnostics are uploaded. Neither test installs software.
+
+Recovery and removal
+--------------------
+Turn off Start at sign-in and exit the controller. Use independent input
+if touch has failed. Run these steps from the 0.6.0 folder.
+
+    .\Setup.cmd Remove
+    .\Setup.cmd AppRemove
+
+Remove uses the saved 0.6.0 INF even if the screen is missing. Complete a
+requested restart without changing boot settings and repeat Remove before
+removing the controller. Confirm direct touch. AppRemove leaves preferences.
+
+If this ZIP is unavailable, the installed recovery command in elevated
+Windows PowerShell is
+
+    & "$env:ProgramFiles\TouchPTPPortable06Lab\TouchPTP.cmd" Remove
+
+The lab keeps Recovery.txt, including the exact published OEM name, for
+offline recovery. Verify that name against TouchPTPPortable.inf, provider
+and extension ID before any manual action. Never remove the base HID, pen,
+keyboard or VHF drivers. An OS crash can prevent automatic rollback.
+To go back to a previous release, first finish 0.6.0 removal and confirm
+direct touch. Use that release's original package and signing procedure.
+
+This package is for hardware testing before publication. No device model
+is guaranteed to use the same panel across all configurations.

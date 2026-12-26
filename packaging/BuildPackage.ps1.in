@@ -1,0 +1,331 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+Build and catalog the x64 TouchPTP Portable driver, optionally test-signing it.
+.DESCRIPTION
+The default builds the local project with VS 2022 and the WDK. BinaryDirectory
+instead takes an existing unsigned TouchPTPPortable.sys and TouchPTPPortable.inf.
+KitRoot selects a local 26100 tool tree for this prebuilt workflow.
+TestCertificateThumbprint requests signing with a trusted code-signing
+certificate in CurrentUser\My. It needs a private key and an expiry 100 years
+from now (within one day). No key is created or exported here.
+Signing requires access to http://timestamp.digicert.com for an RFC 3161
+timestamp on each signature. Any SignTool warning, including a missing
+timestamp, stops packaging. Unsigned builds skip signing and timestamping.
+SignTool /pa verifies local Authenticode trust, which does not establish
+Microsoft kernel signing or target eligibility. This script never installs
+a driver, adds certificates, changes boot options or downloads a kit.
+Inf2Cat may need an account belonging to the local Administrators group.
+Use a writable local project folder. If requested, ResultFile must be a new
+file in an existing folder. It receives the absolute package folder path
+as a UTF-8 line only after all requested steps succeed.
+.EXAMPLE
+.\BuildPackage.ps1
+.EXAMPLE
+.\BuildPackage.ps1 -BinaryDirectory ..\LabInput -TestCertificateThumbprint $thumb
+.LINK
+https://learn.microsoft.com/windows/win32/seccrypto/signtool
+.LINK
+https://learn.microsoft.com/windows-hardware/drivers/devtest/inf2cat
+.LINK
+https://learn.microsoft.com/windows-hardware/drivers/install/verifying-the-test-signature
+#>
+[CmdletBinding()]
+param(
+    [ValidateNotNullOrEmpty()][string]$BinaryDirectory,
+    [ValidateNotNullOrEmpty()][string]$KitRoot,
+    [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$TestCertificateThumbprint,
+    [ValidateNotNullOrEmpty()][string]$ResultFile,
+    [ValidateSet('10_VB_X64,10_CO_X64,10_NI_X64,10_GE_X64')][string]$CatalogTarget = '10_VB_X64,10_CO_X64,10_NI_X64,10_GE_X64'
+)
+
+Set-StrictMode -Version 3.0
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$version = '10.0.26100.0'
+$timestampUrl = 'http://timestamp.digicert.com'
+$timestampDigest = 'SHA256'
+$sign = $PSBoundParameters.ContainsKey('TestCertificateThumbprint')
+$prebuilt = $PSBoundParameters.ContainsKey('BinaryDirectory')
+$targetId = '@HW@'
+$driverVersion = '0.6.0.0'
+
+function Find-TouchPtpMSBuild {
+    $finder = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $roots = @()
+    if (Test-Path -LiteralPath $finder -PathType Leaf) {
+        $roots = @(& $finder -products '*' -version '[17.0,18.0)' -requires Microsoft.Component.MSBuild Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+        if ($LASTEXITCODE -ne 0) { throw "vswhere failed with exit code $LASTEXITCODE." }
+    }
+    # Also support a VS Developer PowerShell session and default installations.
+    $roots += $env:VSINSTALLDIR
+    foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        foreach ($edition in @('Community', 'Professional', 'Enterprise', 'BuildTools')) {
+            $roots += Join-Path $base "Microsoft Visual Studio\2022\$edition"
+        }
+    }
+    foreach ($root in $roots) {
+        if (-not $root) { continue }
+        foreach ($path in @('MSBuild\Current\Bin\amd64\MSBuild.exe', 'MSBuild\Current\Bin\MSBuild.exe')) {
+            $exe = Join-Path $root $path
+            if ((Test-Path -LiteralPath $exe -PathType Leaf) -and
+                ([System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileMajorPart -eq 17)) {
+                return $exe
+            }
+        }
+    }
+    throw 'Visual Studio 2022 MSBuild was not found. This check needs local x64 C++ tools and WDK integration.'
+}
+
+function Resolve-TouchPtpFolder([string]$Path) {
+    $dir = Get-Item -LiteralPath $Path -Force
+    if (-not ($dir -is [System.IO.DirectoryInfo]) -or $dir.FullName.StartsWith('\\')) {
+        throw "Expected a local directory at $Path."
+    }
+    return $dir.FullName
+}
+
+function Find-TouchPtpKit {
+    if ($KitRoot) {
+        $roots = @(Resolve-TouchPtpFolder $KitRoot)
+    } else {
+        $roots = @($env:WindowsSdkDir)
+        foreach ($key in @('HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots',
+                           'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots')) {
+            $roots += Get-ItemPropertyValue -LiteralPath $key -Name KitsRoot10 -ErrorAction SilentlyContinue
+        }
+        $roots += Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
+    }
+    foreach ($root in $roots) {
+        if (-not $root) { continue }
+        $verify = Join-Path $root "Tools\$version\x64\InfVerif.exe"
+        $catalog = Join-Path $root "bin\$version\x86\Inf2Cat.exe"
+        $signTool = Join-Path $root "bin\$version\x64\signtool.exe"
+        if (-not (Test-Path -LiteralPath $verify -PathType Leaf)) { continue }
+        if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) { continue }
+        if ($sign -and -not (Test-Path -LiteralPath $signTool -PathType Leaf)) { continue }
+        if (-not $prebuilt) {
+            if (-not (Test-Path -LiteralPath (Join-Path $root "Include\$version\um\Windows.h") -PathType Leaf)) { continue }
+            if (-not (Test-Path -LiteralPath (Join-Path $root "Include\$version\km\ntddk.h") -PathType Leaf)) { continue }
+        }
+        return [pscustomobject]@{ Verify = $verify; Catalog = $catalog; SignTool = $signTool }
+    }
+    throw "Missing $version WDK tools. Need Tools\$version\x64\InfVerif.exe and bin\$version\x86\Inf2Cat.exe, plus bin\$version\x64\signtool.exe for test signing. Source builds also need SDK/WDK headers and VS integration."
+}
+
+function Invoke-TouchPtpTool([string]$Name,[string]$Exe,[string[]]$Arguments) {
+    Write-Host "[$Name] $Exe"
+    & $Exe @Arguments
+    $code = $LASTEXITCODE
+    # SignTool returns 2 for warnings. Never publish a package on a warning.
+    if ($code -ne 0) { throw "$Name returned exit code $code. Review the diagnostics above." }
+}
+
+function Assert-TouchPtpFile([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if (-not ($item -is [System.IO.FileInfo]) -or $item.Length -eq 0 -or
+        ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a nonempty regular file at $Path."
+    }
+}
+
+function Assert-TouchPtpInputs([string]$Sys,[string]$Inf) {
+    # Check the architecture, native subsystem and empty PE signature directory
+    # before offering these bytes to the explicitly selected test certificate.
+    $pe = [System.IO.File]::ReadAllBytes($Sys)
+    if ($pe.Length -lt 256 -or [BitConverter]::ToUInt16($pe,0) -ne 0x5a4d) {
+        throw 'Missing x64 PE header.'
+    }
+    $offset = [BitConverter]::ToInt32($pe,60)
+    if ($offset -lt 64 -or $offset -gt ($pe.Length - 176) -or
+        [BitConverter]::ToUInt32($pe,$offset) -ne 0x4550 -or
+        [BitConverter]::ToUInt16($pe,$offset+4) -ne 0x8664 -or
+        [BitConverter]::ToUInt16($pe,$offset+20) -lt 152 -or
+        [BitConverter]::ToUInt16($pe,$offset+24) -ne 0x20b -or
+        [BitConverter]::ToUInt16($pe,$offset+92) -ne 1 -or
+        [BitConverter]::ToUInt32($pe,$offset+132) -lt 5) {
+        throw 'Expected an x64 native subsystem driver.'
+    }
+    $dllChars = [BitConverter]::ToUInt16($pe,$offset+94)
+    if ($dllChars -band 0x8000) {
+        throw 'Invalid kernel image. Terminal Server Aware is set. Rebuild with the correct driver linker options.'
+    }
+    # Keep regular code and data resident. Only intentional sections such as
+    # PAGE and INIT can have other paging behavior in this build.
+    $count = [BitConverter]::ToUInt16($pe,$offset+6)
+    $start = $offset + 24 + [BitConverter]::ToUInt16($pe,$offset+20)
+    if ($count -lt 1 -or $count -gt 96 -or $start + 40*$count -gt $pe.Length) {throw 'Bad section table.'}
+    for($i=0; $i -lt $count; ++$i) {
+        $at = $start + 40*$i
+        $name = [Text.Encoding]::ASCII.GetString($pe,$at,8).TrimEnd([char]0)
+        $attrs = [long][BitConverter]::ToUInt32($pe,$at+36)
+        if (($attrs -band 3758096384) -eq 0) {throw "Inaccessible kernel section $name"}
+        if (($attrs -band 2684354560) -eq 2684354560) {throw "Writable executable kernel section $name"}
+        if ($name -in @('.text','.data','.rdata','.pdata') -and !($attrs -band 0x08000000)) {
+            throw "Ordinary kernel section $name lacks the nonpaged flag."
+        }
+    }
+    if ([BitConverter]::ToUInt64($pe,$offset+168) -ne 0) {
+        throw 'The input image already contains a signature directory. Use the original unsigned build.'
+    }
+    $text = [System.IO.File]::ReadAllText($Inf)
+    if ($text -notmatch '(?im)^\s*CatalogFile\s*=\s*TouchPTPPortable\.cat\s*$' -or
+        $text -notmatch '(?im)^\s*Class\s*=\s*Extension\s*$' -or
+        $text -notmatch ('(?im)^\s*DriverVer\s*=\s*[^,\r\n]+,\s*' + [regex]::Escape($driverVersion) + '\s*$') -or
+        $text -notmatch ('(?im)^\s*[^;=\r\n]+\s*=\s*TouchPTPPortable\s*,\s*' + [regex]::Escape($targetId) + '\s*$')) {
+        throw "The INF does not match the TouchPTPPortable $driverVersion extension package for $targetId."
+    }
+}
+
+function Assert-TouchPtpSignedImage([string]$Path,[byte[]]$Original) {
+    # The validated PE32+ input has no certificate table. Signing can update
+    # its checksum and certificate directory, then append the aligned table.
+    $signed = [System.IO.File]::ReadAllBytes($Path)
+    $nt = [BitConverter]::ToInt32($Original,60)
+    $checksum = $nt + 88
+    $directory = $nt + 168
+    $aligned = $Original.Length + ((8 - ($Original.Length % 8)) % 8)
+    if ($signed.Length -lt ($aligned + 8) -or
+        [BitConverter]::ToUInt32($signed,$directory) -ne $aligned -or
+        [BitConverter]::ToUInt32($signed,$directory+4) -ne ($signed.Length - $aligned)) {
+        throw 'Expected an embedded certificate table appended to the unsigned SYS.'
+    }
+    for ($i = 0; $i -lt $Original.Length; ++$i) {
+        if ($i -eq $checksum) { $i += 3; continue }
+        if ($i -eq $directory) { $i += 7; continue }
+        if ($signed[$i] -ne $Original[$i]) {
+            throw "Signing changed the driver image at byte offset $i."
+        }
+    }
+}
+
+function Get-TouchPtpHash([string]$Path) {
+    return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash
+}
+
+try {
+    if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) {
+        throw 'Packaging requires Windows x64.'
+    }
+    if ($KitRoot -and -not $prebuilt) { throw 'KitRoot is for the BinaryDirectory workflow only.' }
+    if ($ResultFile) {
+        $ResultFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ResultFile)
+        if ((Test-Path -LiteralPath $ResultFile) -or
+            -not (Test-Path -LiteralPath (Split-Path -Parent $ResultFile) -PathType Container)) {
+            throw 'ResultFile must be a new file in an existing directory.'
+        }
+    }
+    if ($prebuilt) { $inputs = Resolve-TouchPtpFolder $BinaryDirectory }
+    if ($sign) {
+        $TestCertificateThumbprint = $TestCertificateThumbprint.ToUpperInvariant()
+        $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$TestCertificateThumbprint"
+        $now = Get-Date
+        if ($cert.Thumbprint -ne $TestCertificateThumbprint -or -not $cert.HasPrivateKey -or
+            $cert.NotBefore -gt $now -or $cert.NotAfter -le $now) {
+            throw 'The selected certificate needs a private key and a current validity period.'
+        }
+        $expectedExpiry = $now.ToUniversalTime().AddYears(100)
+        if ([Math]::Abs(($cert.NotAfter.ToUniversalTime() - $expectedExpiry).TotalDays) -gt 1) {
+            throw 'The test certificate must expire 100 years from now, within one day.'
+        }
+        $eku = @($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' })
+        if ($eku.Count -ne 1 -or
+            @($eku[0].EnhancedKeyUsages | ForEach-Object { $_.Value }) -notcontains '1.3.6.1.5.5.7.3.3') {
+            throw 'The selected certificate must have the code-signing enhanced key usage.'
+        }
+    }
+    $tools = Find-TouchPtpKit
+    $run = 'pkg-' + [Guid]::NewGuid().ToString('N').Substring(0,12)
+    $base = Join-Path $PSScriptRoot "out\$run"
+    $stage = Join-Path $base 'pending'
+    $package = Join-Path $base 'package'
+    if ($base.Length -gt 205) { throw 'Extract to a shorter path for the WDK tools.' }
+    if (Test-Path -LiteralPath $base) { throw 'The requested build directory already exists.' }
+    $null = [System.IO.Directory]::CreateDirectory($stage)
+    $sys = Join-Path $stage 'TouchPTPPortable.sys'
+    $inf = Join-Path $stage 'TouchPTPPortable.inf'
+    $cat = Join-Path $stage 'TouchPTPPortable.cat'
+    $project = Join-Path $PSScriptRoot 'TouchPTPPortable.vcxproj'
+    $msbuild = $null
+    if (-not $prebuilt) {
+        Assert-TouchPtpFile $project
+        $msbuild = Find-TouchPtpMSBuild
+        $outDir = "out\$run\build\"
+        $intDir = "obj\$run\"
+        $inputs = Join-Path $PSScriptRoot $outDir
+        $buildArgs = @(
+            $project, '/nologo', '/noAutoResponse', '/nr:false', '/t:Build',
+            '/p:Configuration=Release', '/p:Platform=x64', "/p:WindowsTargetPlatformVersion=$version",
+            '/p:SignMode=Off', '/p:EnableTestSign=false', '/p:EnableInf2Cat=false',
+            '/p:ImportDirectoryBuildProps=false', '/p:ImportDirectoryBuildTargets=false',
+            "/p:OutDir=$outDir", "/p:IntDir=$intDir"
+        )
+        Push-Location -LiteralPath $PSScriptRoot
+        try { Invoke-TouchPtpTool 'MSBuild' $msbuild $buildArgs }
+        finally { Pop-Location }
+    }
+    foreach ($name in 'TouchPTPPortable.sys','TouchPTPPortable.inf') {
+        $src = Join-Path $inputs $name
+        Assert-TouchPtpFile $src
+        [System.IO.File]::Copy($src,(Join-Path $stage $name),$false)
+    }
+    Assert-TouchPtpInputs $sys $inf
+    $inputHash = Get-TouchPtpHash $sys
+    $infHash = Get-TouchPtpHash $inf
+    if ($sign) { $unsignedImage = [System.IO.File]::ReadAllBytes($sys) }
+    Invoke-TouchPtpTool 'InfVerif' $tools.Verify @('/w','/v',$inf)
+    if ($sign) {
+        # /sha1 selects the certificate. /fd and /td specify the two digests.
+        # Keep /td after /tr. Verify the embedded signature before cataloging.
+        $options = @('sign','/v','/s','My','/sha1',$TestCertificateThumbprint,
+                     '/fd','SHA256','/tr',$timestampUrl,'/td',$timestampDigest)
+        $verifyOptions = @('verify','/pa','/all','/tw','/v')
+        Invoke-TouchPtpTool 'SYS signing and RFC 3161 timestamp' $tools.SignTool ($options + @('/ph',$sys))
+        Invoke-TouchPtpTool 'SYS signature and timestamp verification' $tools.SignTool ($verifyOptions + @($sys))
+        Assert-TouchPtpSignedImage $sys $unsignedImage
+    }
+    # Generate the catalog after embedding the signature. Never modify the
+    # driver or INF between this step and the final integrity check.
+    $sysHash = Get-TouchPtpHash $sys
+    Invoke-TouchPtpTool 'Inf2Cat' $tools.Catalog @("/driver:$stage","/os:$CatalogTarget",'/uselocaltime','/verbose')
+    Assert-TouchPtpFile $cat
+    if ($sign) {
+        Invoke-TouchPtpTool 'CAT signing and RFC 3161 timestamp' $tools.SignTool ($options + @($cat))
+        Invoke-TouchPtpTool 'CAT signature and timestamp verification' $tools.SignTool ($verifyOptions + @($cat))
+    }
+    $catHash = Get-TouchPtpHash $cat
+    if ($sign) {
+        foreach ($member in @($sys,$inf)) {
+            Invoke-TouchPtpTool 'Catalog membership' $tools.SignTool @('verify','/pa','/v','/c',$cat,$member)
+        }
+    }
+    if ((Get-TouchPtpHash $sys) -ne $sysHash -or (Get-TouchPtpHash $inf) -ne $infHash -or
+        (Get-TouchPtpHash $cat) -ne $catHash -or @(Get-ChildItem -LiteralPath $stage -Force).Count -ne 3) {
+        throw 'The staged package changed unexpectedly during catalog generation.'
+    }
+    $status = if ($sign) { 'TestSigned-RFC3161-SHA256-Verified' } else { 'Unsigned' }
+    $metadata = [ordered]@{
+        Driver = 'TouchPTPPortable'; Version = $driverVersion; HardwareId = $targetId
+        BuiltUtc = [DateTime]::UtcNow.ToString('o'); Prebuilt = $prebuilt
+        MSBuild = $msbuild; Kit = $version; CatalogTarget = $CatalogTarget
+        Signature = $status; TestCertificateThumbprint = $TestCertificateThumbprint
+        UnsignedImageSHA256 = $inputHash
+        SHA256 = [ordered]@{ 'TouchPTPPortable.sys' = $sysHash; 'TouchPTPPortable.inf' = $infHash
+            'TouchPTPPortable.cat' = $catHash }
+    }
+    if ($sign) {
+        $metadata['TimestampUrl'] = $timestampUrl
+        $metadata['TimestampDigest'] = $timestampDigest
+    }
+    $metadata | ConvertTo-Json -Depth 4 | Out-File -LiteralPath (Join-Path $base 'Build.json') -Encoding UTF8 -NoClobber
+    [System.IO.Directory]::Move($stage,$package)
+    if ($ResultFile) { $package | Out-File -LiteralPath $ResultFile -Encoding UTF8 -NoClobber }
+    Write-Host "$status package  $package"
+    Write-Host "Build record  $base\Build.json"
+    Write-Host 'No driver was installed. This check does not establish Microsoft release signing or kernel loading.'
+    exit 0
+}
+catch {
+    [Console]::Error.WriteLine("Package build failed. " + $_.Exception.Message)
+    exit 1
+}
